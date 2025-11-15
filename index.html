@@ -1,7 +1,4 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-// Importa la función createClient de Supabase usando el CDN explícito (necesario
-// cuando el entorno no puede resolver el nombre del paquete).
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
 import { ShoppingCart, Heart, TrendingUp, Grid, Search, User, LogOut, ChevronLeft, Minus, Plus, Loader2 } from 'lucide-react';
 
 // === CONFIGURACIÓN DE SUPABASE ===
@@ -9,8 +6,19 @@ import { ShoppingCart, Heart, TrendingUp, Grid, Search, User, LogOut, ChevronLef
 const SUPABASE_URL = 'https://eytfawkufdtlnhrntuhb.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV5dGZhd2t1ZmR0bG5ocm50dWhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjMyMjc0MzIsImV4cCI6MjA3ODgwMzQzMn0.DnvCkTTVmdj2poknyrPm8Z-vsUCItMEyDP3d9RMDM5g';
 
-// Inicializa el cliente Supabase
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+// Inicializa el cliente Supabase de forma perezosa para evitar "dynamic require".
+let supabaseClientPromise;
+const getSupabaseClient = async () => {
+  if (!supabaseClientPromise) {
+    supabaseClientPromise = import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm')
+      .then(({ createClient }) => createClient(SUPABASE_URL, SUPABASE_ANON_KEY))
+      .catch((error) => {
+        console.error('No se pudo cargar el cliente de Supabase', error);
+        throw error;
+      });
+  }
+  return supabaseClientPromise;
+};
 
 // Componente para manejar la carga y el error
 const LoadingOrError = ({ isLoading, isError, message }) => (
@@ -188,48 +196,72 @@ const App = () => {
 
   // --- 1. FUNCIÓN DE CARGA DE DATOS DESDE SUPABASE ---
   useEffect(() => {
-    
+    let isMounted = true;
+    let subscription;
+
     const fetchData = async () => {
       setLoading(true);
       setError(null);
       try {
+        const supabase = await getSupabaseClient();
+        if (!isMounted) return;
+
         // Cargar modelos
         const { data: modelsData, error: modelsError } = await supabase
           .from('models')
           .select('*');
-        
+
         if (modelsError) throw modelsError;
 
         // Cargar marcas
         const { data: brandsData, error: brandsError } = await supabase
           .from('brands')
           .select('name');
-        
+
         if (brandsError) throw brandsError;
-        
+
         setCatalog(modelsData || []);
-        setBrands(brandsData.map(b => b.name) || []);
+        setBrands((brandsData || []).map(b => b.name));
 
       } catch (e) {
+        if (!isMounted) return;
         console.error("Error al cargar datos de Supabase:", e);
         setError(`Fallo al conectar: ${e.message || 'Error desconocido'}. Asegúrate de que las políticas RLS están configuradas correctamente.`);
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     };
-    fetchData();
 
-    // Suscripción para actualizaciones en tiempo real (solo para el catálogo)
-    const subscription = supabase
-        .channel('public:models')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'models' }, payload => {
+    const subscribeToChanges = async () => {
+      try {
+        const supabase = await getSupabaseClient();
+        if (!isMounted) return;
+
+        subscription = supabase
+          .channel('public:models')
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'models' }, payload => {
             console.log('Cambio en tiempo real:', payload);
             fetchData(); // Recargar datos para reflejar cambios (e.g., favoritos)
-        })
-        .subscribe();
-        
+          })
+          .subscribe();
+      } catch (error) {
+        if (!isMounted) return;
+        console.error('No se pudo suscribir a los cambios de Supabase:', error);
+      }
+    };
+
+    fetchData();
+    subscribeToChanges();
+
     return () => {
-      supabase.removeChannel(subscription);
+      isMounted = false;
+      if (subscription) {
+        getSupabaseClient()
+          .then(client => client.removeChannel(subscription))
+          .catch(err => console.error('Error al limpiar la suscripción de Supabase:', err));
+      }
     };
 
   }, []);
@@ -244,6 +276,7 @@ const App = () => {
     );
 
     try {
+        const supabase = await getSupabaseClient();
         const { error: updateError } = await supabase
             .from('models')
             .update({ is_favorite: !currentStatus })
