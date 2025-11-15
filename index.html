@@ -1,0 +1,626 @@
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
+// Importa la función createClient de Supabase usando el CDN explícito (necesario
+// cuando el entorno no puede resolver el nombre del paquete).
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
+import { ShoppingCart, Heart, TrendingUp, Grid, Search, User, LogOut, ChevronLeft, Minus, Plus, Loader2 } from 'lucide-react';
+
+// === CONFIGURACIÓN DE SUPABASE ===
+// !!! CREDENCIALES ACTUALIZADAS CON LOS VALORES PROPORCIONADOS POR EL USUARIO !!!
+const SUPABASE_URL = 'https://eytfawkufdtlnhrntuhb.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV5dGZhd2t1ZmR0bG5ocm50dWhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjMyMjc0MzIsImV4cCI6MjA3ODgwMzQzMn0.DnvCkTTVmdj2poknyrPm8Z-vsUCItMEyDP3d9RMDM5g';
+
+// Inicializa el cliente Supabase
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// Componente para manejar la carga y el error
+const LoadingOrError = ({ isLoading, isError, message }) => (
+    <div className="flex flex-col items-center justify-center p-10 h-64 text-center">
+        {isLoading && (
+            <>
+                <Loader2 className="w-10 h-10 animate-spin text-indigo-500 mb-4" />
+                <p className="text-lg font-medium text-gray-700">Cargando catálogo...</p>
+            </>
+        )}
+        {isError && (
+            <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-lg shadow-md">
+                <p className="font-bold">Error de Conexión</p>
+                <p className="text-sm">{message}</p>
+                <p className="text-xs mt-2">Verifica que las credenciales de Supabase sean correctas y que la base de datos esté activa.</p>
+            </div>
+        )}
+    </div>
+);
+
+// --- Componente para Tarjetas de Modelo (Card) ---
+const ModelCard = ({ model, onClick, onToggleFavorite }) => (
+  <div className="bg-white rounded-xl shadow-lg hover:shadow-xl transition-shadow duration-300 overflow-hidden cursor-pointer flex flex-col">
+    <div className="relative" onClick={() => onClick(model)}>
+      <img
+        src={model.image_urls?.[0] || `https://placehold.co/400x300/374151/ffffff?text=${model.brand_name}`}
+        alt={model.name}
+        className="w-full h-40 object-cover"
+        onError={(e) => e.target.src = `https://placehold.co/400x300/374151/ffffff?text=${model.brand_name}`}
+      />
+      <div className="absolute top-2 right-2 bg-white rounded-full p-1 shadow-md">
+        <Heart
+          className={`w-5 h-5 transition-colors ${model.is_favorite ? 'text-red-500 fill-red-500' : 'text-gray-400'}`}
+          onClick={(e) => {
+            e.stopPropagation(); // Evita navegar al detalle
+            onToggleFavorite(model.id, model.is_favorite);
+          }}
+        />
+      </div>
+    </div>
+    <div className="p-4 flex flex-col flex-grow">
+      <p className="text-xs text-gray-500 font-medium uppercase">{model.brand_name}</p>
+      <h3 className="text-lg font-semibold truncate mb-1 text-gray-800">{model.name}</h3>
+      <p className="text-xl font-bold text-indigo-600 mt-auto">${model.price.toFixed(2)}</p>
+    </div>
+  </div>
+);
+
+// --- Componente de la Pantalla de Detalle del Producto ---
+const ProductDetail = ({ model, onGoBack, onToggleFavorite, onAddToCart }) => {
+  // Manejo de arrays de Supabase (JSONB)
+  const sizes = Array.isArray(model.sizes) ? model.sizes : JSON.parse(model.sizes || '[]');
+  const imageUrls = Array.isArray(model.image_urls) ? model.image_urls : JSON.parse(model.image_urls || '[]');
+  
+  const [selectedSize, setSelectedSize] = useState(sizes.length > 0 ? sizes[0] : null);
+  const [currentImageIndex] = useState(0); // Carrusel simulado
+  const [quantity, setQuantity] = useState(1);
+  const [showConfirmation, setShowConfirmation] = useState(false);
+
+  const handleAddToCart = () => {
+    onAddToCart({ ...model, selectedSize, quantity });
+    setShowConfirmation(true);
+    setTimeout(() => setShowConfirmation(false), 2000);
+  };
+
+  return (
+    <div className="p-4 pb-20 max-w-lg mx-auto bg-gray-50 min-h-screen">
+      <div className="flex items-center justify-between mb-4 pt-2">
+        <button onClick={onGoBack} className="p-2 rounded-full bg-white shadow-md text-gray-700">
+          <ChevronLeft className="w-6 h-6" />
+        </button>
+        <h1 className="text-xl font-bold text-gray-800 truncate">{model.name}</h1>
+        <Heart
+          className={`w-7 h-7 cursor-pointer transition-colors ${model.is_favorite ? 'text-red-500 fill-red-500' : 'text-gray-400'}`}
+          onClick={() => onToggleFavorite(model.id, model.is_favorite)}
+        />
+      </div>
+
+      {/* Carrusel de Fotos Simuladas */}
+      <div className="bg-white rounded-2xl shadow-xl overflow-hidden mb-6 relative">
+        <img
+          src={imageUrls[currentImageIndex] || `https://placehold.co/400x300/374151/ffffff?text=${model.brand_name}`}
+          alt={model.name}
+          className="w-full h-64 object-cover"
+        />
+      </div>
+
+      <div className="bg-white p-5 rounded-2xl shadow-lg space-y-4">
+        <div className="flex justify-between items-baseline border-b pb-3 mb-3">
+          <p className="text-3xl font-extrabold text-indigo-700">${model.price.toFixed(2)}</p>
+          <p className="text-sm text-gray-500 uppercase font-medium">{model.brand_name}</p>
+        </div>
+
+        <div>
+          <h2 className="text-lg font-semibold mb-2 text-gray-800">Descripción</h2>
+          <p className="text-gray-600 text-sm">{model.description}</p>
+        </div>
+
+        <div>
+          <h2 className="text-lg font-semibold mb-3 text-gray-800">Tallas Disponibles</h2>
+          <div className="flex flex-wrap gap-2">
+            {sizes.map(size => (
+              <button
+                key={size}
+                onClick={() => setSelectedSize(size)}
+                className={`w-12 h-10 border-2 rounded-lg text-sm font-medium transition-colors ${
+                  selectedSize === size
+                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-md'
+                    : 'bg-white border-gray-300 text-gray-700 hover:bg-indigo-50 hover:border-indigo-400'
+                }`}
+              >
+                {size}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <h2 className="text-lg font-semibold mb-3 text-gray-800">Cantidad</h2>
+          <div className="flex items-center space-x-3">
+            <button
+              onClick={() => setQuantity(q => Math.max(1, q - 1))}
+              className="p-2 rounded-full border border-gray-300 text-gray-600 hover:bg-gray-100 transition-colors"
+            >
+              <Minus className="w-5 h-5" />
+            </button>
+            <span className="text-xl font-medium w-8 text-center">{quantity}</span>
+            <button
+              onClick={() => setQuantity(q => q + 1)}
+              className="p-2 rounded-full border border-gray-300 text-gray-600 hover:bg-gray-100 transition-colors"
+            >
+              <Plus className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="fixed bottom-0 left-0 right-0 p-4 bg-white shadow-2xl z-20">
+        <button
+          onClick={handleAddToCart}
+          disabled={!selectedSize}
+          className="w-full py-3 bg-indigo-600 text-white font-bold text-lg rounded-xl shadow-lg hover:bg-indigo-700 transition-colors disabled:bg-indigo-400"
+        >
+          <ShoppingCart className="w-5 h-5 inline mr-2" />
+          Agregar al Carrito
+        </button>
+      </div>
+
+      {/* Mensaje de confirmación (Modal Simple) */}
+      {showConfirmation && (
+        <div className="fixed top-0 left-0 right-0 bottom-0 flex items-center justify-center bg-black bg-opacity-50 z-50">
+          <div className="bg-green-100 border-l-4 border-green-500 text-green-700 p-4 rounded-lg shadow-2xl animate-pulse">
+            <p className="font-bold">¡Agregado!</p>
+            <p className="text-sm">"{model.name}" añadido al carrito.</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// --- Componente principal de la Aplicación ---
+const App = () => {
+  // SIMULACIÓN DE AUTENTICACIÓN
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  
+  const [activeTab, setActiveTab] = useState('trends'); // trends, catalog, favorites, cart
+  const [selectedBrand, setSelectedBrand] = useState(null);
+  const [selectedModel, setSelectedModel] = useState(null);
+  const [catalog, setCatalog] = useState([]);
+  const [brands, setBrands] = useState([]);
+  const [cart, setCart] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  // --- 1. FUNCIÓN DE CARGA DE DATOS DESDE SUPABASE ---
+  useEffect(() => {
+    
+    const fetchData = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        // Cargar modelos
+        const { data: modelsData, error: modelsError } = await supabase
+          .from('models')
+          .select('*');
+        
+        if (modelsError) throw modelsError;
+
+        // Cargar marcas
+        const { data: brandsData, error: brandsError } = await supabase
+          .from('brands')
+          .select('name');
+        
+        if (brandsError) throw brandsError;
+        
+        setCatalog(modelsData || []);
+        setBrands(brandsData.map(b => b.name) || []);
+
+      } catch (e) {
+        console.error("Error al cargar datos de Supabase:", e);
+        setError(`Fallo al conectar: ${e.message || 'Error desconocido'}. Asegúrate de que las políticas RLS están configuradas correctamente.`);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchData();
+
+    // Suscripción para actualizaciones en tiempo real (solo para el catálogo)
+    const subscription = supabase
+        .channel('public:models')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'models' }, payload => {
+            console.log('Cambio en tiempo real:', payload);
+            fetchData(); // Recargar datos para reflejar cambios (e.g., favoritos)
+        })
+        .subscribe();
+        
+    return () => {
+      supabase.removeChannel(subscription);
+    };
+
+  }, []);
+
+  // --- 2. FUNCIÓN DE MUTACIÓN (TOGGLE FAVORITO) EN SUPABASE ---
+  const onToggleFavorite = useCallback(async (id, currentStatus) => {
+    // Optimistic UI update
+    setCatalog(prevCatalog =>
+      prevCatalog.map(model =>
+        model.id === id ? { ...model, is_favorite: !currentStatus } : model
+      )
+    );
+
+    try {
+        const { error: updateError } = await supabase
+            .from('models')
+            .update({ is_favorite: !currentStatus })
+            .eq('id', id);
+
+        if (updateError) throw updateError;
+    } catch (e) {
+        console.error("Error al actualizar favorito en Supabase:", e);
+        // Revertir UI si falla la API
+        setCatalog(prevCatalog =>
+          prevCatalog.map(model =>
+            model.id === id ? { ...model, is_favorite: currentStatus } : model
+          )
+        );
+    }
+  }, []);
+
+  // --- Funciones de Utilidad y Lógica de Vistas ---
+
+  // SIMULACIÓN DE LOGIN: Simplemente establece isLoggedIn a true
+  const handleLogin = () => setIsLoggedIn(true); 
+  
+  const handleLogout = () => {
+    setIsLoggedIn(false);
+    setActiveTab('trends'); // Reset tab on logout
+    setSelectedBrand(null);
+    setSelectedModel(null);
+  };
+  const handleGoBack = () => {
+    if (selectedModel) {
+      setSelectedModel(null);
+    } else if (selectedBrand) {
+      setSelectedBrand(null);
+    } else {
+      setActiveTab('catalog');
+    }
+  };
+  const handleGoHome = () => {
+    setSelectedModel(null);
+    setSelectedBrand(null);
+    setActiveTab('trends');
+  };
+
+  const onAddToCart = useCallback((item) => {
+    const existingItem = cart.find(
+      i => i.id === item.id && i.selectedSize === item.selectedSize
+    );
+    if (existingItem) {
+      setCart(prevCart =>
+        prevCart.map(i =>
+          i.id === item.id && i.selectedSize === item.selectedSize
+            ? { ...i, quantity: i.quantity + item.quantity }
+            : i
+        )
+      );
+    } else {
+      // Usamos los campos del objeto de la base de datos
+      setCart(prevCart => [...prevCart, { 
+        ...item, 
+        price: item.price, 
+        imageUrls: item.image_urls, 
+        brand: item.brand_name // Para consistencia
+      }]);
+    }
+  }, [cart]);
+
+  const onUpdateCartQuantity = useCallback((id, size, change) => {
+    setCart(prevCart =>
+      prevCart.map(item =>
+        item.id === id && item.selectedSize === size
+          ? { ...item, quantity: Math.max(1, item.quantity + change) }
+          : item
+      ).filter(item => item.quantity > 0)
+    );
+  }, []);
+
+  const onRemoveFromCart = useCallback((id, size) => {
+    setCart(prevCart => prevCart.filter(item => !(item.id === id && item.selectedSize === size)));
+  }, []);
+
+  const trendsModels = useMemo(() => {
+    // Selección aleatoria de 6 modelos para tendencias
+    const shuffled = [...catalog].sort(() => 0.5 - Math.random());
+    return shuffled.slice(0, 6);
+  }, [catalog]);
+
+  const brandModels = useMemo(() => {
+    if (!selectedBrand) return [];
+    return catalog.filter(model => model.brand_name === selectedBrand);
+  }, [catalog, selectedBrand]);
+
+  const favoritesModels = useMemo(() => {
+    return catalog.filter(model => model.is_favorite);
+  }, [catalog]);
+
+  // --- Componentes de Contenido de Pestañas ---
+
+  const TrendsContent = () => (
+    <div className="p-4">
+      <h2 className="text-2xl font-bold mb-4 text-gray-800 border-b pb-2 flex items-center">
+        <TrendingUp className="w-6 h-6 mr-2 text-indigo-600" />
+        Tendencias de la Semana
+      </h2>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+        {trendsModels.map(model => (
+          <ModelCard key={model.id} model={model} onClick={setSelectedModel} onToggleFavorite={onToggleFavorite} />
+        ))}
+      </div>
+    </div>
+  );
+
+  const CatalogContent = () => (
+    <div className="p-4">
+      <h2 className="2xl font-bold mb-4 text-gray-800 border-b pb-2 flex items-center">
+        <Grid className="w-6 h-6 mr-2 text-indigo-600" />
+        Explorar por Marca
+      </h2>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        {brands.map(brand => (
+          <div
+            key={brand}
+            onClick={() => setSelectedBrand(brand)}
+            className="bg-white rounded-xl shadow-lg p-4 flex flex-col items-center justify-center cursor-pointer hover:bg-indigo-50 transition-colors h-32"
+          >
+            <img
+              src={`https://placehold.co/80x80/374151/ffffff?text=${brand.substring(0, 2)}`}
+              alt={brand}
+              className="w-16 h-16 object-contain rounded-full border"
+            />
+            <p className="mt-2 text-lg font-semibold text-gray-800">{brand}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const BrandModelsContent = () => (
+    <div className="p-4">
+      <div className="flex items-center mb-4 border-b pb-2">
+        <button onClick={() => setSelectedBrand(null)} className="p-2 mr-2 rounded-full hover:bg-gray-200">
+          <ChevronLeft className="w-6 h-6 text-gray-700" />
+        </button>
+        <h2 className="text-2xl font-bold text-gray-800">{selectedBrand} Collection</h2>
+      </div>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+        {brandModels.map(model => (
+          <ModelCard key={model.id} model={model} onClick={setSelectedModel} onToggleFavorite={onToggleFavorite} />
+        ))}
+      </div>
+    </div>
+  );
+
+  const FavoritesContent = () => (
+    <div className="p-4">
+      <h2 className="text-2xl font-bold mb-4 text-gray-800 border-b pb-2 flex items-center">
+        <Heart className="w-6 h-6 mr-2 text-red-500 fill-red-500" />
+        Mis Favoritos ({favoritesModels.length})
+      </h2>
+      {favoritesModels.length === 0 ? (
+        <p className="text-gray-500 italic text-center py-10">Aún no tienes modelos favoritos.</p>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+          {favoritesModels.map(model => (
+            <ModelCard key={model.id} model={model} onClick={setSelectedModel} onToggleFavorite={onToggleFavorite} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const CartContent = () => (
+    <div className="p-4">
+      <h2 className="text-2xl font-bold mb-4 text-gray-800 border-b pb-2 flex items-center">
+        <ShoppingCart className="w-6 h-6 mr-2 text-teal-600" />
+        Mi Carrito ({cart.length})
+      </h2>
+      {cart.length === 0 ? (
+        <p className="text-gray-500 italic text-center py-10">Tu carrito está vacío. ¡Empieza a comprar!</p>
+      ) : (
+        <div className="space-y-4">
+          {cart.map(item => (
+            <div key={`${item.id}-${item.selectedSize}`} className="flex bg-white rounded-xl shadow-md p-3 items-center">
+              <img
+                src={Array.isArray(item.imageUrls) ? item.imageUrls[0] : item.imageUrls?.[0] || `https://placehold.co/64x64/374151/ffffff?text=SHOE`}
+                alt={item.name}
+                className="w-16 h-16 object-cover rounded-lg mr-3"
+              />
+              <div className="flex-grow">
+                <p className="font-semibold text-gray-800">{item.name}</p>
+                <p className="text-sm text-gray-500">Talla: {item.selectedSize}</p>
+                <p className="font-bold text-lg text-indigo-600">${item.price.toFixed(2)}</p>
+              </div>
+              <div className="flex flex-col items-end space-y-1">
+                <div className="flex items-center border border-gray-300 rounded-lg">
+                  <button onClick={() => onUpdateCartQuantity(item.id, item.selectedSize, -1)} className="p-1 text-gray-600">
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <span className="px-2 text-sm font-medium">{item.quantity}</span>
+                  <button onClick={() => onUpdateCartQuantity(item.id, item.selectedSize, 1)} className="p-1 text-gray-600">
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+                <button
+                  onClick={() => onRemoveFromCart(item.id, item.selectedSize)}
+                  className="text-red-500 text-xs hover:text-red-700 transition-colors"
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          ))}
+          <div className="pt-4 border-t mt-4">
+            <p className="text-xl font-bold flex justify-between">
+              Total:
+              <span className="text-indigo-600">
+                ${cart.reduce((sum, item) => sum + item.price * item.quantity, 0).toFixed(2)}
+              </span>
+            </p>
+            <button className="mt-4 w-full py-3 bg-teal-600 text-white font-bold rounded-xl shadow-md hover:bg-teal-700 transition-colors">
+              Proceder al Pago
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+
+  // --- Renderizado Condicional del Cuerpo Principal ---
+  const renderContent = () => {
+    if (loading || error) {
+      return <LoadingOrError isLoading={loading} isError={!!error} message={error} />;
+    }
+
+    if (selectedModel) {
+      return (
+        <ProductDetail
+          model={selectedModel}
+          onGoBack={handleGoBack}
+          onToggleFavorite={onToggleFavorite}
+          onAddToCart={onAddToCart}
+        />
+      );
+    }
+
+    if (activeTab === 'catalog' && selectedBrand) {
+      return <BrandModelsContent />;
+    }
+
+    switch (activeTab) {
+      case 'trends':
+        return <TrendsContent />;
+      case 'catalog':
+        return <CatalogContent />;
+      case 'favorites':
+        return <FavoritesContent />;
+      case 'cart':
+        return <CartContent />;
+      default:
+        return <TrendsContent />;
+    }
+  };
+
+  // --- Pantalla de Inicio de Sesión Simulada ---
+  if (!isLoggedIn) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-gray-100 p-4">
+        <div className="text-center mb-8">
+          <img src="https://placehold.co/100x100/4f46e5/ffffff?text=Logo" alt="Urban Shoes Logo" className="mx-auto mb-4 rounded-full shadow-lg" />
+          <h1 className="4xl font-extrabold text-gray-800">Urban Shoes</h1>
+          <p className="text-indigo-600 text-xl font-medium mt-1">Tu Catálogo de Tenis</p>
+        </div>
+        <div className="w-full max-w-sm bg-white p-8 rounded-2xl shadow-xl">
+          <h2 className="text-2xl font-bold mb-6 text-gray-700">Inicio de Sesión</h2>
+          <form onSubmit={(e) => { e.preventDefault(); handleLogin(); }}>
+            <div className="mb-4">
+              <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
+                Email (Simulado)
+              </label>
+              <input
+                type="email"
+                id="email"
+                defaultValue="universitario@ejemplo.com"
+                className="w-full p-3 border border-gray-300 rounded-xl focus:ring-indigo-500 focus:border-indigo-500"
+                required
+              />
+            </div>
+            <div className="mb-6">
+              <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
+                Contraseña (Simulada)
+              </label>
+              <input
+                type="password"
+                id="password"
+                defaultValue="******"
+                className="w-full p-3 border border-gray-300 rounded-xl focus:ring-indigo-500 focus:border-indigo-500"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full py-3 bg-indigo-600 text-white font-bold rounded-xl shadow-lg hover:bg-indigo-700 transition-colors"
+            >
+              <User className="w-5 h-5 inline mr-2" />
+              Ingresar
+            </button>
+          </form>
+          <p className="text-center text-sm text-gray-500 mt-4">
+            * El inicio de sesión es simulado para el proyecto.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // --- Pantalla Principal (Incluye Header y Footer) ---
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col max-w-lg mx-auto">
+      {/* Header */}
+      {!(selectedModel) && (
+        <header className="sticky top-0 z-10 bg-white shadow-md p-4 flex items-center justify-between border-b">
+          <div className="flex items-center space-x-2 cursor-pointer" onClick={handleGoHome}>
+            <img src="https://placehold.co/30x30/4f46e5/ffffff?text=U" alt="Logo" className="rounded-full" />
+            <span className="font-bold text-xl text-gray-800 hidden sm:block">Urban Shoes</span>
+          </div>
+          <div className="flex-grow max-w-xs mx-4 relative">
+            <input
+              type="text"
+              placeholder="Buscar modelos..."
+              className="w-full p-2 pl-10 border border-gray-300 rounded-xl text-sm focus:border-indigo-500 focus:ring-indigo-500"
+            />
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
+          </div>
+          <button onClick={handleLogout} className="p-2 rounded-full text-gray-600 hover:bg-red-100 transition-colors">
+            <LogOut className="w-6 h-6" />
+          </button>
+        </header>
+      )}
+
+      {/* Main Content */}
+      <main className="flex-grow overflow-y-auto">
+        {renderContent()}
+      </main>
+
+      {/* Footer (Solo visible en Home/Tabs) */}
+      {!(selectedBrand || selectedModel) && (
+        <footer className="fixed bottom-0 left-0 right-0 max-w-lg mx-auto bg-white border-t shadow-2xl z-10">
+          <div className="flex justify-around items-center h-16">
+            {[
+              { id: 'trends', label: 'Tendencias', icon: TrendingUp },
+              { id: 'catalog', label: 'Catálogo', icon: Grid },
+              { id: 'favorites', label: 'Favoritos', icon: Heart },
+              { id: 'cart', label: 'Carrito', icon: ShoppingCart },
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                onClick={() => setActiveTab(id)}
+                className={`flex flex-col items-center p-2 transition-colors ${
+                  activeTab === id
+                    ? 'text-indigo-600 font-bold'
+                    : 'text-gray-500 hover:text-indigo-500'
+                }`}
+              >
+                <Icon className="w-6 h-6" />
+                <span className="text-xs mt-1 hidden sm:inline">{label}</span>
+                {id === 'cart' && cart.length > 0 && (
+                  <span className="absolute top-1 right-1/4 transform translate-x-1/2 bg-red-500 text-white text-xs font-bold rounded-full h-5 w-5 flex items-center justify-center">
+                    {cart.reduce((sum, item) => sum + item.quantity, 0)}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </footer>
+      )}
+    </div>
+  );
+};
+
+export default App;
